@@ -22,6 +22,7 @@ import gens._
 
 import util.querystring._
 import org.scalacheck.Shrink
+import org.scalacheck.Arbitrary.arbitrary
 
 class QuerystringSpec extends AnyWordSpec with ScalaCheckPropertyChecks with EitherValues {
   implicit val noShrink: Shrink[String] = Shrink.shrinkAny
@@ -58,9 +59,17 @@ class QuerystringSpec extends AnyWordSpec with ScalaCheckPropertyChecks with Eit
       javaDecode(uri) should be('right)
     }
     "fix special characters" in {
-      forAll { (p: String) =>
+      // clean keeps reserved characters, "~" and %-escapes as they are, where URLEncoder encodes
+      // them, so the two only agree on strings without those characters. Those are covered below.
+      forAll(arbitrary[String].map(_.filterNot(c => keptAsIs.indexOf(c.toInt) >= 0))) { (p: String) =>
         javaEncode(p).value shouldEqual clean(p)
       }
+    }
+    "keep reserved characters and valid %-escapes as they are" in {
+      clean(keptAsIs.filterNot(_ == '%')) shouldEqual keptAsIs.filterNot(_ == '%')
+      clean("a/b") shouldEqual "a/b"
+      clean("%2F%e2%82%ac") shouldEqual "%2F%e2%82%ac"
+      clean("100%") shouldEqual "100%25"
     }
     "convert strings to lists of NVPs and back" in {
       forAll(querystringGen(validParamGen)) { qs =>
@@ -71,6 +80,9 @@ class QuerystringSpec extends AnyWordSpec with ScalaCheckPropertyChecks with Eit
       orBadRow(null, None) should be('left)
     }
   }
+
+  // Characters clean does not encode: RFC 3986 reserved characters, "~" and "%" (when it starts an escape)
+  val keptAsIs = ":/#[]@!$&'()*+,;=~%"
 
   val mkQS: Map[String, String] => String             = _.map { case (k, v) => s"$k=$v" }.mkString("&")
   val javaEncode: String => Either[Throwable, String] = x => Either.catchNonFatal(URLEncoder.encode(x, UTF_8.toString))
